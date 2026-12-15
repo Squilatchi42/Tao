@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TAO Terrains</title>
+<meta name="claude:search" content="Prototype de carte pour trouver un terrain et y poser une maison TAO. On touche une parcelle du cadastre pour voir sa surface, sa zone PLU, sa pente et son orientation, puis on y place l'emprise d'une maison et on envoie son projet.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f3ec,#161714);--card:light-dark(#fff,#20211d);--ink:light-dark(#1d1e1b,#ece8df);--mute:light-dark(#6b6a63,#a19e94);--tao:#4b4d46;--wood:#e3cfa6;--acc:#e3a33a;--ok:#2f8f5b;--mid:#d08a1e;--no:#c4412e;--line:light-dark(#e4ded2,#33342e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow:hidden}
+h1,h2{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;line-height:1.05;margin:0}
+button,input,select{font:inherit;font-size:16px}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh}
+header{background:var(--tao);color:#f3eee4;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:30px;letter-spacing:.5px}
+header h1 span{color:var(--wood)}
+#sf{flex:1 1 260px;display:flex;gap:6px;position:relative}
+#q{flex:1;min-height:44px;border:0;border-radius:10px;padding:0 12px;background:#f3eee4;color:#1d1e1b}
+.hb{min-height:44px;border:0;border-radius:10px;padding:0 14px;background:var(--acc);color:#1d1e1b;font-weight:600}
+#res{position:absolute;top:50px;left:0;right:0;z-index:2000;background:var(--card);color:var(--ink);border-radius:10px;box-shadow:0 8px 30px #0004;list-style:none;margin:0;padding:4px;display:none}
+#res li button{width:100%;text-align:left;background:none;border:0;color:inherit;padding:10px;min-height:44px;border-radius:8px}
+#res li button:hover{background:var(--bg)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 390px;min-height:0}
+#map{min-height:0;background:#cfd3c8}
+#panel{overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px;border-left:1px solid var(--line)}
+@media(max-width:820px){main{grid-template-columns:1fr;grid-template-rows:52% minmax(0,1fr)}#panel{border-left:0;border-top:1px solid var(--line)}}
+</style>
+<div class="app">
+<header>
+  <h1>TAO <span>Terrains</span></h1>
+  <form id="sf" autocomplete="off">
+    <input id="q" type="search" placeholder="Commune, adresse, lieu-dit…" aria-label="Rechercher un lieu">
+    <button class="hb" type="submit">Chercher</button>
+    <button class="hb" type="button" id="loc" title="Ma position">◎</button>
+    <ul id="res"></ul>
+  </form>
+</header>
+<main>
+<div id="map"></div>
+<style>
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:24px;margin-bottom:6px}
+.mute{color:var(--mute);font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.stat{background:var(--bg);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:22px;font-family:"Sofia Sans Condensed",sans-serif}
+.stat small{color:var(--mute);font-size:13px}
+.badge{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px;background:var(--bg);margin:8px 0}
+.dot{flex:none;width:14px;height:14px;border-radius:50%;margin-top:5px;background:var(--mute)}
+.ok .dot{background:var(--ok)}.mid .dot{background:var(--mid)}.no .dot{background:var(--no)}
+.links{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:14px}
+.links a{color:inherit}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--tao);color:#f3eee4;border-color:var(--tao)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.row label{flex:1 1 140px;font-size:15px}
+.row input[type=number]{width:80px;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--bg);color:var(--ink)}
+input[type=range]{flex:1 1 160px;accent-color:var(--acc);min-height:44px}
+.fit{padding:10px;border-radius:10px;font-weight:600}
+.fit.ok{background:color-mix(in srgb,var(--ok) 18%,transparent)}
+.fit.no{background:color-mix(in srgb,var(--no) 18%,transparent)}
+.big{width:100%;min-height:48px;border:0;border-radius:12px;background:var(--acc);color:#1d1e1b;font-weight:600}
+.f input,.f textarea{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);color:var(--ink);margin:4px 0 8px;font:inherit;font-size:16px}
+details summary{cursor:pointer;min-height:36px;font-size:14px;color:var(--mute)}
+.compass{width:40px;height:40px;flex:none}
+.legend{font-size:13px;color:var(--mute)}
+.house-pin{background:var(--acc);border:3px solid #fff;border-radius:50%;box-shadow:0 2px 8px #0006;display:grid;place-items:center;color:#1d1e1b;font-weight:700;font-size:13px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--tao);color:#fff;padding:10px 16px;border-radius:10px;z-index:3000;display:none;max-width:90vw}
+</style>
+<aside id="panel">
+  <section class="card" id="intro">
+    <h2>Trouvez le terrain de votre TAO</h2>
+    <p class="mute" style="margin:0">Cherchez une commune, puis touchez une parcelle sur la carte. Vous verrez sa surface, sa zone d'urbanisme, sa pente, et vous pourrez y poser votre maison.</p>
+    <div class="row"><span class="legend">Fond :</span>
+      <button class="chip" id="bPhoto" aria-pressed="true">Photo aérienne</button>
+      <button class="chip" id="bPlan" aria-pressed="false">Plan</button>
+    </div>
+  </section>
+
+  <section class="card" id="pc" hidden>
+    <h2 id="pTitle">Parcelle</h2>
+    <div class="mute" id="pSub"></div>
+    <div class="stats">
+      <div class="stat"><small>Surface</small><b id="sArea">–</b></div>
+      <div class="stat"><small>Pente moyenne</small><b id="sSlope">…</b></div>
+      <div class="stat"><small>Exposition</small><b id="sAspect">…</b></div>
+      <div class="stat"><small>Altitude</small><b id="sAlt">…</b></div>
+    </div>
+    <div class="badge" id="zone"><span class="dot"></span><div><b id="zT">Lecture du PLU…</b><div class="mute" id="zD"></div></div></div>
+    <div class="links" id="pLinks"></div>
+  </section>
+
+  <section class="card" id="hc" hidden>
+    <h2>Poser ma maison</h2>
+    <div class="chips" id="models"></div>
+    <div class="row">
+      <svg class="compass" viewBox="-20 -20 40 40" aria-hidden="true"><circle r="18" fill="none" stroke="currentColor" opacity=".3"/><text y="-10" text-anchor="middle" font-size="8" fill="currentColor">N</text><path id="cArrow" d="M0 -14 L5 4 L0 1 L-5 4Z" fill="#e3a33a"/></svg>
+      <label for="rot">Grand pignon vitré vers : <b id="rotL">Sud</b></label>
+      <input type="range" id="rot" min="0" max="359" value="180">
+    </div>
+    <div class="row"><label for="terr"><input type="checkbox" id="terr" checked> Terrasse devant le pignon (profondeur, m)</label><input type="number" id="td" value="3" min="1" max="8" step="0.5"></div>
+    <div class="row"><label for="sb">Recul minimum aux limites (m)</label><input type="number" id="sb" value="3" min="0" max="15" step="0.5"></div>
+    <p class="mute" style="margin:4px 0">Faites glisser le rond orange pour déplacer la maison.</p>
+    <div class="fit" id="fit"></div>
+    <p class="mute" id="emp"></p>
+    <details><summary>Dimensions du modèle (à ajuster)</summary>
+      <div class="row"><label for="dl">Longueur (m)</label><input type="number" id="dl" step="0.05"></div>
+      <div class="row"><label for="dw">Largeur (m)</label><input type="number" id="dw" step="0.05"></div>
+    </details>
+  </section>
+
+  <section class="card f" id="cc" hidden>
+    <h2>Recevoir une étude</h2>
+    <p class="mute" style="margin-top:0">On vous rappelle avec une première faisabilité sur ce terrain.</p>
+    <form id="cf">
+      <label>Nom<input id="cn" required></label>
+      <label>Téléphone<input id="ct" type="tel"></label>
+      <label>E-mail<input id="ce" type="email" required></label>
+      <label>Votre projet<textarea id="cm" rows="3" placeholder="Résidence principale, location, budget, délai…"></textarea></label>
+      <button class="big" type="submit">Préparer ma demande</button>
+    </form>
+    <div id="out" hidden>
+      <textarea id="sum" rows="9" readonly></textarea>
+      <div class="row"><button class="big" id="cp" type="button">Copier le récapitulatif</button></div>
+      <div class="links" id="mail"></div>
+    </div>
+  </section>
+  <p class="legend">Prototype. Données : cadastre et Géoportail de l'urbanisme (IGN, API Carto), relief RGE ALTI (IGN). Les indications PLU sont automatiques et ne valent pas certificat d'urbanisme.</p>
+</aside>
+</main>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+<script>
+{
+// ===== Réglages TAO =====
+const CONTACT_EMAIL = ''; // ex. 'contact@tao-houses.com' : laisser vide pour n'avoir que le bouton Copier
+const MODELS = { // dimensions extérieures approximatives, à remplacer par les vraies
+  'M20+':   {label:'TAO M20+',      l:6.3,  w:4.2},
+  'M50 V2': {label:'TAO M50 V2',    l:10.0, w:6.4},
+  'M80':    {label:'TAO M80 3 ch.', l:13.8, w:6.4}
+};
+// ========================
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast = m => { const t=$('toast'); t.textContent=m; t.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display='none',3500); };
+const getJ = async u => { const r = await fetch(u); if(!r.ok) throw new Error(r.status); return r.json(); };
+
+try { const saved = JSON.parse(localStorage.getItem('taoDims')||'{}'); for (const k in saved) if (MODELS[k]) Object.assign(MODELS[k], saved[k]); } catch(e) {}
+
+// ----- Carte -----
+const wmts = (layer, fmt, style='normal') => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${encodeURIComponent(style)}&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=${fmt}`;
+const opt = {maxZoom:20, maxNativeZoom:19, attribution:'© IGN – Géoplateforme'};
+const photo = L.tileLayer(wmts('ORTHOIMAGERY.ORTHOPHOTOS','image/jpeg'), opt);
+const plan  = L.tileLayer(wmts('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','image/png'), opt);
+const cad   = L.tileLayer(wmts('CADASTRALPARCELS.PARCELLAIRE_EXPRESS','image/png','PCI vecteur'), {maxZoom:20, maxNativeZoom:19, minZoom:14});
+const map = L.map('map', {zoomControl:true}).setView([45.061, 4.302], 15);
+photo.addTo(map); cad.addTo(map);
+const setBase = p => { map.removeLayer(p?plan:photo); (p?photo:plan).addTo(map); cad.bringToFront(); $('bPhoto').setAttribute('aria-pressed',p); $('bPlan').setAttribute('aria-pressed',!p); };
+$('bPhoto').onclick = () => setBase(true);
+$('bPlan').onclick  = () => setBase(false);
+
+// ----- Recherche -----
+$('sf').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('q').value.trim(); if (!q) return;
+  const ul = $('res'); ul.innerHTML = '<li class="mute" style="padding:10px">Recherche…</li>'; ul.style.display='block';
+  let feats = [], errs = [];
+  const srcs = [`https://data.geopf.fr/geocodage/search?q=${encodeURIComponent(q)}&limit=6`, `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(q)}&limit=6`];
+  for (const u of srcs) { try { feats = (await getJ(u)).features || []; if (feats.length) break; } catch(err) { errs.push(err.message || String(err)); } }
+  if (!feats.length) {
+    ul.innerHTML = errs.length === srcs.length
+      ? `<li class="mute" style="padding:10px">La page n'arrive pas à joindre les services de recherche (${esc(errs.join(' / '))}). Si vous êtes dans un aperçu de fichier, ouvrez la page dans Safari ou Chrome, depuis un lien en ligne.</li>`
+      : '<li class="mute" style="padding:10px">Aucun résultat</li>';
+    return;
+  }
+  ul.innerHTML = feats.map((f,i) => `<li><button type="button" data-i="${i}">${esc(f.properties.label)}</button></li>`).join('');
+  ul.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const [x,y] = feats[+b.dataset.i].geometry.coordinates;
+    map.setView([y,x], 17); ul.style.display='none';
+  });
+};
+document.addEventListener('click', e => { if (!$('sf').contains(e.target)) $('res').style.display='none'; });
+$('loc').onclick = () => {
+  if (!navigator.geolocation) return toast('Localisation indisponible');
+  navigator.geolocation.getCurrentPosition(p => map.setView([p.coords.latitude, p.coords.longitude], 18), () => toast('Localisation refusée'));
+};
+
+// ----- État -----
+const S = { feat:null, layer:null, area:0, model:'M50 V2', rot:180, terr:true, td:3, sb:3, center:null, zone:null, slope:null, aspect:null, alt:null };
+let houseL = null, terrL = null, pin = null;
+
+// ----- Géométrie locale (mètres) -----
+const toM  = (c, o) => [(c[0]-o[0]) * 111320 * Math.cos(o[1]*Math.PI/180), (c[1]-o[1]) * 110540];
+const toLL = (m, o) => [o[0] + m[0] / (111320 * Math.cos(o[1]*Math.PI/180)), o[1] + m[1] / 110540];
+const CARD = ['Nord','Nord-Est','Est','Sud-Est','Sud','Sud-Ouest','Ouest','Nord-Ouest'];
+const card = d => CARD[Math.round(((d%360)+360)%360/45)%8];
+
+function footprint() {
+  const m = MODELS[S.model], o = S.center, t = S.rot*Math.PI/180;
+  const u = [Math.sin(t), Math.cos(t)], v = [Math.cos(t), -Math.sin(t)];
+  const P = (a,b) => toLL([u[0]*a + v[0]*b, u[1]*a + v[1]*b], o);
+  const house = [P(m.l/2,m.w/2), P(m.l/2,-m.w/2), P(-m.l/2,-m.w/2), P(-m.l/2,m.w/2)];
+  const terr = [P(m.l/2+S.td,m.w/2), P(m.l/2+S.td,-m.w/2), P(m.l/2,-m.w/2), P(m.l/2,m.w/2)];
+  return {house, terr};
+}
+const ring = pts => [...pts, pts[0]];
+
+function drawHouse() {
+  if (!S.center) return;
+  const {house, terr} = footprint();
+  const ll = a => a.map(c => [c[1], c[0]]);
+  if (houseL) map.removeLayer(houseL);
+  if (terrL) map.removeLayer(terrL);
+  terrL = S.terr ? L.polygon(ll(terr), {color:'#e3cfa6', weight:2, fillColor:'#e3cfa6', fillOpacity:.75, interactive:false}).addTo(map) : null;
+  houseL = L.polygon(ll(house), {color:'#1d1e1b', weight:2, fillColor:'#4b4d46', fillOpacity:.9, interactive:false}).addTo(map);
+  if (!pin) {
+    pin = L.marker([S.center[1], S.center[0]], {draggable:true, icon:L.divIcon({className:'', html:'<div class="house-pin" style="width:34px;height:34px">⇲</div>', iconSize:[34,34], iconAnchor:[17,17]})}).addTo(map);
+    pin.on('drag', e => { const p = e.target.getLatLng(); S.center = [p.lng, p.lat]; drawHouse(); });
+  } else pin.setLatLng([S.center[1], S.center[0]]);
+  pin.setZIndexOffset(1000);
+  checkFit(house, terr);
+  $('rotL').textContent = `${card(S.rot)} (${S.rot}°)`;
+  $('cArrow').setAttribute('transform', `rotate(${S.rot})`);
+}
+
+function checkFit(house, terr) {
+  const m = MODELS[S.model];
+  const hp = turf.polygon([ring(house)]);
+  let ok = false, inner = null;
+  try { inner = S.sb > 0 ? turf.buffer(S.feat, -S.sb, {units:'meters'}) : S.feat; } catch(e) {}
+  if (inner && inner.geometry) turf.flatten(inner).features.forEach(p => { if (turf.booleanWithin(hp, p)) ok = true; });
+  let tOk = true;
+  if (S.terr) { tOk = false; const tp = turf.polygon([ring(terr)]); turf.flatten(S.feat).features.forEach(p => { if (turf.booleanWithin(tp, p)) tOk = true; }); }
+  const f = $('fit');
+  f.className = 'fit ' + (ok && tOk ? 'ok' : 'no');
+  f.textContent = ok && tOk ? `✓ La ${m.label} rentre avec ${S.sb} m de recul.`
+    : !ok ? `✗ La maison dépasse la zone à ${S.sb} m des limites : déplacez-la, tournez-la ou choisissez un plus petit modèle.`
+    : '✗ La terrasse sort de la parcelle.';
+  const emp = m.l*m.w + (S.terr ? m.w*S.td : 0);
+  $('emp').textContent = `Emprise : ${Math.round(m.l*m.w)} m² de maison${S.terr ? ` + ${Math.round(m.w*S.td)} m² de terrasse` : ''}, soit ${(100*emp/S.area).toFixed(1)} % du terrain.`;
+  S.fits = ok && tOk;
+}
+
+// ----- Modèles -----
+function renderModels() {
+  $('models').innerHTML = Object.entries(MODELS).map(([k,m]) => `<button class="chip" data-k="${esc(k)}" aria-pressed="${k===S.model}">${esc(m.label)}</button>`).join('');
+  $('models').querySelectorAll('button').forEach(b => b.onclick = () => { S.model = b.dataset.k; renderModels(); syncDims(); drawHouse(); });
+}
+function syncDims() { $('dl').value = MODELS[S.model].l; $('dw').value = MODELS[S.model].w; }
+const saveDims = () => { const m = MODELS[S.model]; m.l = +$('dl').value || m.l; m.w = +$('dw').value || m.w; try { const o={}; for (const k in MODELS) o[k]={l:MODELS[k].l,w:MODELS[k].w}; localStorage.setItem('taoDims', JSON.stringify(o)); } catch(e) {} drawHouse(); };
+$('dl').onchange = saveDims; $('dw').onchange = saveDims;
+$('rot').oninput = e => { S.rot = +e.target.value; drawHouse(); };
+$('terr').onchange = e => { S.terr = e.target.checked; drawHouse(); };
+$('td').onchange = e => { S.td = Math.max(1, +e.target.value || 3); drawHouse(); };
+$('sb').onchange = e => { S.sb = Math.max(0, +e.target.value || 0); drawHouse(); };
+
+// ----- Urbanisme -----
+function classify(z, cc, rnu) {
+  if (z) {
+    const t = String(z.typezone||'').toUpperCase(), lib = String(z.libelle||'');
+    const desc = z.libelong ? ` – ${z.libelong}` : '';
+    if (t.startsWith('U')) return ['ok', `Zone urbaine ${lib}`, `Constructible en principe${desc}. Vérifier hauteur, pente et aspect des toitures, matériaux et couleurs dans le règlement.`];
+    if (t === 'AUC') return ['ok', `Zone à urbaniser ${lib}`, `Ouverte à l'urbanisation, souvent sous condition d'opération d'ensemble${desc}.`];
+    if (t.startsWith('AU')) return ['mid', `Zone à urbaniser fermée ${lib}`, `Pas constructible tant que le PLU n'est pas modifié${desc}.`];
+    if (t === 'A' || t === 'N') {
+      const nat = t === 'A' ? 'agricole' : 'naturelle';
+      if (lib.length > 1) return ['mid', `Secteur ${lib} (zone ${nat})`, `Secteur particulier : peut être un STECAL où certaines constructions sont admises${desc}. À vérifier dans le règlement.`];
+      return ['no', `Zone ${nat} ${lib}`, `Construction neuve très limitée${desc}.`];
+    }
+    return ['mid', `Zone ${lib}`, z.libelong || 'À vérifier dans le règlement.'];
+  }
+  if (cc) {
+    const ts = String(cc.typesect||'');
+    if (ts === '01') return ['ok', 'Carte communale : secteur constructible', 'Les règles nationales d\'urbanisme s\'appliquent (aspect, implantation).'];
+    if (ts === '99') return ['no', 'Carte communale : secteur non constructible', 'Construction neuve en principe interdite.'];
+    return ['mid', `Carte communale : ${cc.libelle || 'secteur réservé'}`, 'Secteur réservé à certaines activités, à vérifier.'];
+  }
+  if (rnu) return ['mid', 'Règlement national d\'urbanisme', 'Pas de PLU : constructible surtout dans les parties déjà urbanisées de la commune. À confirmer en mairie.'];
+  return ['', 'Zonage non trouvé', 'Le document d\'urbanisme n\'est peut-être pas publié sur le Géoportail. Se renseigner en mairie.'];
+}
+
+async function loadUrba(ll, insee) {
+  const g = encodeURIComponent(JSON.stringify({type:'Point', coordinates:ll}));
+  const [z, cc, mu] = await Promise.allSettled([
+    getJ(`https://apicarto.ign.fr/api/gpu/zone-urba?geom=${g}`),
+    getJ(`https://apicarto.ign.fr/api/gpu/secteur-cc?geom=${g}`),
+    insee ? getJ(`https://apicarto.ign.fr/api/gpu/municipality?insee=${insee}`) : Promise.reject()
+  ]);
+  const zp = z.status==='fulfilled' && z.value.features?.[0]?.properties;
+  const cp = cc.status==='fulfilled' && cc.value.features?.[0]?.properties;
+  const rnu = mu.status==='fulfilled' && mu.value.features?.[0]?.properties?.is_rnu;
+  if (z.status==='rejected' && cc.status==='rejected') { setZone(['', 'PLU indisponible', 'Le service du Géoportail de l\'urbanisme ne répond pas. Réessayez plus tard.']); return; }
+  S.zone = classify(zp, cp, rnu);
+  setZone(S.zone);
+  const links = [`<a href="https://www.geoportail-urbanisme.gouv.fr/map/#tile=1&lon=${ll[0]}&lat=${ll[1]}&zoom=18" target="_blank" rel="noopener">Voir sur le Géoportail de l'urbanisme</a>`];
+  if (zp && /^https?:/.test(zp.urlfic||'')) links.unshift(`<a href="${esc(zp.urlfic)}" target="_blank" rel="noopener">Règlement de la zone (PDF)</a>`);
+  links.push(`<a href="https://explore.data.gouv.fr/fr/immobilier?onglet=carte&filtre-tous&lat=${ll[1]}&lng=${ll[0]}&zoom=16" target="_blank" rel="noopener">Prix des terrains vendus autour (DVF)</a>`);
+  $('pLinks').innerHTML = links.join('');
+}
+function setZone([cls, t, d]) { $('zone').className = 'badge ' + cls; $('zT').textContent = t; $('zD').textContent = d; }
+
+// ----- Pente et exposition -----
+async function loadSlope() {
+  ['sSlope','sAspect','sAlt'].forEach(i => $(i).textContent = '…');
+  const [x0,y0,x1,y1] = turf.bbox(S.feat), pts = [];
+  for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+    const p = [x0 + (x1-x0)*i/6, y0 + (y1-y0)*j/6];
+    if (turf.booleanPointInPolygon(turf.point(p), S.feat)) pts.push(p);
+  }
+  turf.pointOnFeature(S.feat).geometry.coordinates && pts.push(turf.pointOnFeature(S.feat).geometry.coordinates);
+  if (pts.length < 3) { const c = turf.bbox(S.feat); pts.push([c[0],c[1]],[c[2],c[1]],[c[0],c[3]],[c[2],c[3]]); }
+  try {
+    const u = `https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${encodeURIComponent(pts.map(p=>p[0].toFixed(7)).join('|'))}&lat=${encodeURIComponent(pts.map(p=>p[1].toFixed(7)).join('|'))}&resource=ign_rge_alti_wld&delimiter=${encodeURIComponent('|')}&zonly=true`;
+    const d = await getJ(u);
+    const zs = d.elevations.map(e => typeof e === 'number' ? e : e.z);
+    const o = pts[0], X = [], Y = [], Z = [];
+    pts.forEach((p,i) => { if (zs[i] > -1000) { const m = toM(p,o); X.push(m[0]); Y.push(m[1]); Z.push(zs[i]); } });
+    // plan moyen z = a x + b y + c (moindres carrés)
+    let sxx=0,sxy=0,syy=0,sx=0,sy=0,n=X.length,sxz=0,syz=0,sz=0;
+    for (let i=0;i<n;i++){ sxx+=X[i]*X[i]; sxy+=X[i]*Y[i]; syy+=Y[i]*Y[i]; sx+=X[i]; sy+=Y[i]; sxz+=X[i]*Z[i]; syz+=Y[i]*Z[i]; sz+=Z[i]; }
+    const A = [[sxx,sxy,sx],[sxy,syy,sy],[sx,sy,n]], B = [sxz,syz,sz];
+    const det3 = M => M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1]) - M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0]) + M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+    const D = det3(A);
+    const col = k => A.map((r,i) => r.map((v,j) => j===k ? B[i] : v));
+    const a = det3(col(0))/D, b = det3(col(1))/D;
+    S.slope = Math.hypot(a,b)*100;
+    S.aspect = S.slope < 2 ? null : (Math.atan2(-a,-b)*180/Math.PI + 360) % 360;
+    S.alt = Math.round(Z.reduce((s,v)=>s+v,0)/n);
+    $('sSlope').textContent = isFinite(S.slope) ? `${S.slope.toFixed(1)} %` : '–';
+    $('sAspect').textContent = S.aspect == null ? 'Plat' : card(S.aspect);
+    $('sAlt').textContent = `${S.alt} m`;
+  } catch(e) { ['sSlope','sAspect','sAlt'].forEach(i => $(i).textContent = '–'); }
+}
+
+// ----- Clic sur la carte -----
+map.on('click', async e => {
+  const ll = [e.latlng.lng, e.latlng.lat];
+  if (map.getZoom() < 15) { map.setView(e.latlng, 17); return toast('Touchez une parcelle'); }
+  let f;
+  try {
+    const g = encodeURIComponent(JSON.stringify({type:'Point', coordinates:ll}));
+    f = (await getJ(`https://apicarto.ign.fr/api/cadastre/parcelle?geom=${g}`)).features?.[0];
+  } catch(err) { return toast('Le service du cadastre ne répond pas'); }
+  if (!f) return toast('Pas de parcelle ici');
+  S.feat = f;
+  if (S.layer) map.removeLayer(S.layer);
+  S.layer = L.geoJSON(f, {style:{color:'#e3a33a', weight:4, fillColor:'#e3a33a', fillOpacity:.12}, interactive:false}).addTo(map);
+  map.fitBounds(S.layer.getBounds(), {padding:[30,30], maxZoom:19});
+  const p = f.properties;
+  S.area = +p.contenance || Math.round(turf.area(f));
+  S.ref = `${p.nom_com || ''} – section ${p.section || '?'} n° ${p.numero || '?'}`;
+  $('pTitle').textContent = p.nom_com || 'Parcelle';
+  $('pSub').textContent = `Section ${p.section || '?'} · n° ${p.numero || '?'} · ${p.idu || ''}`;
+  $('sArea').textContent = S.area >= 10000 ? `${(S.area/10000).toFixed(2)} ha` : `${S.area.toLocaleString('fr-FR')} m²`;
+  ['pc','hc','cc'].forEach(i => $(i).hidden = false);
+  $('pLinks').innerHTML = ''; setZone(['', 'Lecture du PLU…', '']);
+  S.center = turf.pointOnFeature(f).geometry.coordinates;
+  drawHouse();
+  const insee = p.code_insee || ((p.code_dep||'') + (p.code_com||''));
+  loadUrba(ll, insee);
+  loadSlope();
+  if (innerWidth <= 820) $('pc').scrollIntoView({behavior:'smooth', block:'start'});
+});
+
+// ----- Demande -----
+$('cf').onsubmit = e => {
+  e.preventDefault();
+  const m = MODELS[S.model];
+  const txt = [
+    'Demande d\'étude TAO Terrains',
+    `Nom : ${$('cn').value}`, `Téléphone : ${$('ct').value}`, `E-mail : ${$('ce').value}`, '',
+    `Terrain : ${S.ref} (${S.feat?.properties?.idu || ''})`,
+    `Surface : ${S.area} m²`,
+    `Urbanisme : ${S.zone ? S.zone[1] : 'non lu'}`,
+    `Pente : ${S.slope != null && isFinite(S.slope) ? S.slope.toFixed(1)+' %' : '?'} · Exposition : ${S.aspect == null ? 'plat' : card(S.aspect)} · Altitude : ${S.alt ?? '?'} m`,
+    `Maison : ${m.label}, pignon vitré vers ${card(S.rot)} (${S.rot}°)${S.terr ? `, terrasse ${S.td} m` : ''}`,
+    `Implantation : ${S.fits ? 'rentre' : 'ne rentre pas'} avec ${S.sb} m de recul`,
+    `Position : ${S.center[1].toFixed(6)}, ${S.center[0].toFixed(6)}`, '',
+    `Projet : ${$('cm').value}`
+  ].join('\n');
+  $('sum').value = txt; $('out').hidden = false;
+  $('mail').innerHTML = CONTACT_EMAIL ? `<a href="mailto:${esc(CONTACT_EMAIL)}?subject=${encodeURIComponent('Étude terrain TAO')}&body=${encodeURIComponent(txt)}">Envoyer par e-mail à ${esc(CONTACT_EMAIL)}</a>` : '';
+};
+$('cp').onclick = async () => { try { await navigator.clipboard.writeText($('sum').value); toast('Récapitulatif copié'); } catch(e) { $('sum').select(); toast('Sélectionné : copiez-le'); } };
+
+renderModels(); syncDims();
+}
+</script>
+</body>
+</html>
