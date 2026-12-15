@@ -91,6 +91,20 @@ details summary{cursor:pointer;min-height:36px;font-size:14px;color:var(--mute)}
     </div>
   </section>
 
+  <style>
+  .tl{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+  .tl button{width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:10px 12px;min-height:44px}
+  .tl b{display:block}
+  .tpin{background:var(--tao);color:#f3eee4;border:2px solid #e3cfa6;border-radius:16px;padding:4px 10px;font:700 13px/1.2 "Instrument Sans",sans-serif;white-space:nowrap;box-shadow:0 2px 8px #0006;transform:translate(-50%,-100%);display:inline-block}
+  .leaflet-popup-content{font:15px/1.45 "Instrument Sans",sans-serif}
+  .leaflet-popup-content a{color:#9a5b00}
+  </style>
+  <section class="card" id="tc" hidden>
+    <h2>Terrains TAO</h2>
+    <p class="mute" style="margin:0">Terrains repérés par TAO, adaptés à nos maisons.</p>
+    <ul class="tl" id="tlist"></ul>
+  </section>
+
   <section class="card" id="pc" hidden>
     <h2 id="pTitle">Parcelle</h2>
     <div class="mute" id="pSub"></div>
@@ -598,6 +612,34 @@ async function build3D() {
   const loop = () => { T.raf = requestAnimationFrame(loop); ctl.update(); R.render(sc, cam); };
   loop();
 }
+
+
+// ----- Terrains TAO (fichier terrains.json du site) -----
+const fmtP = v => v ? v.toLocaleString('fr-FR') + ' €' : 'Prix sur l\'annonce';
+const fmtS = v => v ? (v >= 10000 ? (v/10000).toFixed(2) + ' ha' : v.toLocaleString('fr-FR') + ' m²') : '';
+(async () => {
+  let list = [];
+  try { list = await getJ('terrains.json?v=' + Date.now()); } catch(e) { return; }
+  if (!Array.isArray(list) || !list.length) return;
+  for (const t of list) {
+    if (t.lat == null || t.lng == null) {
+      try {
+        const q = encodeURIComponent(`${t.commune} ${t.cp||''}`);
+        const f = (await getJ(`https://data.geopf.fr/geocodage/search?q=${q}&index=address&type=municipality&limit=1`)).features[0];
+        if (f) { [t.lng, t.lat] = f.geometry.coordinates; t.approx = true; }
+      } catch(e) {}
+    }
+  }
+  const ok = list.filter(t => t.lat != null);
+  ok.forEach(t => {
+    const mk = L.marker([t.lat, t.lng], {icon: L.divIcon({className:'', html:`<span class="tpin">${esc(t.prix ? fmtP(t.prix) : 'Terrain TAO')}</span>`, iconSize:[0,0]})}).addTo(map);
+    mk.bindPopup(`<b>${esc(t.titre)}</b><br>${esc(t.commune)} ${esc(t.cp||'')}<br>${esc(fmtP(t.prix))}${t.surface ? ' · ' + esc(fmtS(t.surface)) : ''}${t.approx || t.note ? `<br><small>${esc(t.note || 'Emplacement approximatif')}</small>` : ''}<br><a href="${esc(t.lien)}" target="_blank" rel="noopener">Voir l'annonce${t.source ? ' (' + esc(t.source) + ')' : ''}</a>`);
+    t.mk = mk;
+  });
+  $('tlist').innerHTML = ok.map((t,i) => `<li><button type="button" data-i="${i}"><b>${esc(t.titre)}</b><span class="mute">${esc(fmtP(t.prix))}${t.surface ? ' · ' + esc(fmtS(t.surface)) : ''}</span></button></li>`).join('');
+  $('tlist').querySelectorAll('button').forEach(b => b.onclick = () => { const t = ok[+b.dataset.i]; map.setView([t.lat, t.lng], t.approx ? 14 : 17); t.mk.openPopup(); });
+  $('tc').hidden = false;
+})();
 
 renderModels(); syncDims();
 }
