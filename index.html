@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>TAO Terrains</title>
 <meta name="claude:search" content="Prototype de carte pour trouver un terrain et y poser une maison TAO. On touche une parcelle du cadastre pour voir sa surface, sa zone PLU, sa pente et son orientation, puis on y place l'emprise d'une maison et on envoie son projet.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -117,9 +117,12 @@ details summary{cursor:pointer;min-height:36px;font-size:14px;color:var(--mute)}
     <p class="mute" style="margin:4px 0">Faites glisser le rond orange pour déplacer la maison.</p>
     <div class="fit" id="fit"></div>
     <p class="mute" id="emp"></p>
+    <button class="big" id="b3d" type="button">Voir ma maison en 3D sur le terrain</button>
     <details><summary>Dimensions du modèle (à ajuster)</summary>
       <div class="row"><label for="dl">Longueur (m)</label><input type="number" id="dl" step="0.05"></div>
       <div class="row"><label for="dw">Largeur (m)</label><input type="number" id="dw" step="0.05"></div>
+      <div class="row"><label for="dh">Hauteur des murs (m)</label><input type="number" id="dh" step="0.05"></div>
+      <div class="row"><label for="dp">Pente du toit (°)</label><input type="number" id="dp" step="1"></div>
     </details>
   </section>
 
@@ -143,6 +146,26 @@ details summary{cursor:pointer;min-height:36px;font-size:14px;color:var(--mute)}
 </aside>
 </main>
 </div>
+<style>
+#v3{position:fixed;inset:0;z-index:4000;background:#bcd3e6;display:none}
+#v3.on{display:block}
+#v3 canvas{display:block;width:100%;height:100%;touch-action:none}
+.vbar{position:absolute;left:0;right:0;top:0;padding:10px;padding-top:max(10px,env(safe-area-inset-top));display:flex;gap:8px;flex-wrap:wrap}
+.vbar button{min-height:44px;padding:0 14px;border:0;border-radius:22px;background:#1d1e1bcc;color:#fff;font-weight:600}
+.vbar .x{margin-left:auto;background:var(--acc);color:#1d1e1b}
+.vsun{position:absolute;left:10px;bottom:max(14px,env(safe-area-inset-bottom));right:10px;max-width:480px;display:flex;gap:10px;align-items:center;background:#1d1e1bcc;color:#fff;border-radius:14px;padding:4px 14px}
+#v3msg{position:absolute;inset:0;display:grid;place-items:center;color:#1d1e1b;font-weight:600;font-size:18px;pointer-events:none;text-align:center;padding:20px}
+</style>
+<div id="v3">
+  <div id="v3msg"></div>
+  <div class="vbar">
+    <button id="vDrone" type="button">Vue drone</button>
+    <button id="vWalk" type="button">À hauteur d'homme</button>
+    <button id="vFar" type="button">Vue d'ensemble</button>
+    <button class="x" id="vClose" type="button">Fermer</button>
+  </div>
+  <div class="vsun"><span aria-hidden="true">☀</span><label for="vSun" style="font-size:14px">Soleil d'été</label><input type="range" id="vSun" min="6.5" max="21" step="0.25" value="15"><b id="vSunL">15 h</b></div>
+</div>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -152,9 +175,9 @@ details summary{cursor:pointer;min-height:36px;font-size:14px;color:var(--mute)}
 // ===== Réglages TAO =====
 const CONTACT_EMAIL = ''; // ex. 'contact@tao-houses.com' : laisser vide pour n'avoir que le bouton Copier
 const MODELS = { // dimensions extérieures approximatives, à remplacer par les vraies
-  'M20+':   {label:'TAO M20+',      l:6.3,  w:4.2},
-  'M50 V2': {label:'TAO M50 V2',    l:10.0, w:6.4},
-  'M80':    {label:'TAO M80 3 ch.', l:13.8, w:6.4}
+  'M20+':   {label:'TAO M20+',      l:6.3,  w:4.2, hw:1.2, pitch:50},
+  'M50 V2': {label:'TAO M50 V2',    l:10.0, w:6.4, hw:1.6, pitch:47},
+  'M80':    {label:'TAO M80 3 ch.', l:13.8, w:6.4, hw:1.6, pitch:47}
 };
 // ========================
 
@@ -264,9 +287,9 @@ function renderModels() {
   $('models').innerHTML = Object.entries(MODELS).map(([k,m]) => `<button class="chip" data-k="${esc(k)}" aria-pressed="${k===S.model}">${esc(m.label)}</button>`).join('');
   $('models').querySelectorAll('button').forEach(b => b.onclick = () => { S.model = b.dataset.k; renderModels(); syncDims(); drawHouse(); });
 }
-function syncDims() { $('dl').value = MODELS[S.model].l; $('dw').value = MODELS[S.model].w; }
-const saveDims = () => { const m = MODELS[S.model]; m.l = +$('dl').value || m.l; m.w = +$('dw').value || m.w; try { const o={}; for (const k in MODELS) o[k]={l:MODELS[k].l,w:MODELS[k].w}; localStorage.setItem('taoDims', JSON.stringify(o)); } catch(e) {} drawHouse(); };
-$('dl').onchange = saveDims; $('dw').onchange = saveDims;
+function syncDims() { const m = MODELS[S.model]; $('dl').value = m.l; $('dw').value = m.w; $('dh').value = m.hw; $('dp').value = m.pitch; }
+const saveDims = () => { const m = MODELS[S.model]; m.l = +$('dl').value || m.l; m.w = +$('dw').value || m.w; m.hw = +$('dh').value || m.hw; m.pitch = Math.min(70, Math.max(20, +$('dp').value || m.pitch)); try { const o={}; for (const k in MODELS) o[k]={l:MODELS[k].l,w:MODELS[k].w,hw:MODELS[k].hw,pitch:MODELS[k].pitch}; localStorage.setItem('taoDims', JSON.stringify(o)); } catch(e) {} drawHouse(); };
+['dl','dw','dh','dp'].forEach(i => $(i).onchange = saveDims);
 $('rot').oninput = e => { S.rot = +e.target.value; drawHouse(); };
 $('terr').onchange = e => { S.terr = e.target.checked; drawHouse(); };
 $('td').onchange = e => { S.td = Math.max(1, +e.target.value || 3); drawHouse(); };
@@ -400,6 +423,165 @@ $('cf').onsubmit = e => {
   $('mail').innerHTML = CONTACT_EMAIL ? `<a href="mailto:${esc(CONTACT_EMAIL)}?subject=${encodeURIComponent('Étude terrain TAO')}&body=${encodeURIComponent(txt)}">Envoyer par e-mail à ${esc(CONTACT_EMAIL)}</a>` : '';
 };
 $('cp').onclick = async () => { try { await navigator.clipboard.writeText($('sum').value); toast('Récapitulatif copié'); } catch(e) { $('sum').select(); toast('Sélectionné : copiez-le'); } };
+
+
+// ----- Vue 3D -----
+const loadJS = src => new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('script')); document.head.appendChild(s); });
+const T = {};
+$('b3d').onclick = async () => {
+  if (!S.center) return toast('Touchez d\'abord une parcelle');
+  $('v3').classList.add('on'); $('v3msg').textContent = 'Chargement de la 3D…';
+  try {
+    await loadJS('https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js');
+    await loadJS('https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js');
+  } catch(e) { $('v3msg').textContent = 'Le moteur 3D n\'a pas pu se charger. Vérifiez la connexion.'; return; }
+  build3D().catch(e => { $('v3msg').textContent = 'Erreur 3D : ' + e.message; });
+};
+function close3D() {
+  $('v3').classList.remove('on');
+  if (T.raf) cancelAnimationFrame(T.raf);
+  if (T.R) { T.R.dispose(); T.R.domElement.remove(); T.R = null; }
+  if (T.onRs) removeEventListener('resize', T.onRs);
+}
+$('vClose').onclick = close3D;
+
+async function build3D() {
+  close3D(); $('v3').classList.add('on');
+  const msg = $('v3msg'), v = $('v3'), o = S.center;
+  const bb = turf.bbox(S.feat), c1 = toM([bb[0],bb[1]], o), c2 = toM([bb[2],bb[3]], o);
+  const ext = Math.max(Math.abs(c1[0]), Math.abs(c2[0]), Math.abs(c1[1]), Math.abs(c2[1]));
+  const SZ = Math.min(500, Math.max(140, ext*2.6)), N = 33, st = SZ/(N-1);
+
+  // Relief IGN sur une grille N x N
+  const pts = [];
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) pts.push(toLL([-SZ/2 + c*st, SZ/2 - r*st], o));
+  const H = new Float32Array(N*N).fill(NaN), CH = 150, starts = [];
+  for (let i = 0; i < pts.length; i += CH) starts.push(i);
+  let done = 0; msg.textContent = 'Relief du terrain… 0 %';
+  await Promise.all(starts.map(async i => {
+    const p = pts.slice(i, i+CH);
+    try {
+      const u = `https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${encodeURIComponent(p.map(q=>q[0].toFixed(7)).join('|'))}&lat=${encodeURIComponent(p.map(q=>q[1].toFixed(7)).join('|'))}&resource=ign_rge_alti_wld&delimiter=${encodeURIComponent('|')}&zonly=true`;
+      const d = await getJ(u);
+      d.elevations.forEach((e,k) => { const z = typeof e === 'number' ? e : e.z; if (z > -1000) H[i+k] = z; });
+    } catch(e) {}
+    done++; msg.textContent = `Relief du terrain… ${Math.round(100*done/starts.length)} %`;
+  }));
+  const ok = [...H].filter(x => !isNaN(x));
+  if (!ok.length) toast('Relief indisponible : terrain affiché à plat');
+  const mean = ok.length ? ok.reduce((a,b)=>a+b,0)/ok.length : 0;
+  for (let i = 0; i < H.length; i++) if (isNaN(H[i])) H[i] = mean;
+  const mid = H[((N-1)/2)*N + (N-1)/2];
+  for (let i = 0; i < H.length; i++) H[i] -= mid;
+  const hAt = (x, z) => {
+    const fc = Math.min(N-1.001, Math.max(0, (x+SZ/2)/st)), fr = Math.min(N-1.001, Math.max(0, (z+SZ/2)/st));
+    const c = Math.floor(fc), r = Math.floor(fr), dx = fc-c, dz = fr-r, g = (a,b) => H[a*N+b];
+    return g(r,c)*(1-dx)*(1-dz) + g(r,c+1)*dx*(1-dz) + g(r+1,c)*(1-dx)*dz + g(r+1,c+1)*dx*dz;
+  };
+
+  // Scène
+  const R = new THREE.WebGLRenderer({antialias:true});
+  R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.setSize(v.clientWidth, v.clientHeight);
+  R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputEncoding = THREE.sRGBEncoding;
+  v.prepend(R.domElement); T.R = R;
+  const sc = new THREE.Scene();
+  sc.background = new THREE.Color('#bcd3e6'); sc.fog = new THREE.Fog('#bcd3e6', SZ*0.9, SZ*2.4);
+  const cam = new THREE.PerspectiveCamera(50, v.clientWidth/v.clientHeight, 0.3, SZ*5);
+  sc.add(new THREE.HemisphereLight('#ffffff', '#5b6b4a', 0.6));
+  const sun = new THREE.DirectionalLight('#fff3dc', 1.15);
+  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004;
+  Object.assign(sun.shadow.camera, {left:-35, right:35, top:35, bottom:-35, near:1, far:400});
+  sc.add(sun, sun.target);
+
+  const tg = new THREE.PlaneGeometry(SZ, SZ, N-1, N-1); tg.rotateX(-Math.PI/2);
+  const pa = tg.attributes.position; for (let i = 0; i < pa.count; i++) pa.setY(i, H[i]); tg.computeVertexNormals();
+  const tm = new THREE.MeshLambertMaterial({color:'#8fa36d'});
+  const ter = new THREE.Mesh(tg, tm); ter.receiveShadow = true; sc.add(ter);
+  const sw = toLL([-SZ/2,-SZ/2], o), ne = toLL([SZ/2,SZ/2], o);
+  const wms = `https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&SRS=EPSG:4326&BBOX=${sw[0]},${sw[1]},${ne[0]},${ne[1]}&WIDTH=2048&HEIGHT=2048&FORMAT=image/jpeg`;
+  msg.textContent = 'Photo aérienne…';
+  new THREE.TextureLoader().setCrossOrigin('anonymous').load(wms, t => {
+    t.encoding = THREE.sRGBEncoding; t.anisotropy = R.capabilities.getMaxAnisotropy();
+    tm.map = t; tm.color.set('#ffffff'); tm.needsUpdate = true; msg.textContent = '';
+  }, undefined, () => { msg.textContent = ''; toast('Photo aérienne indisponible'); });
+
+  // Limites de la parcelle
+  const lm = new THREE.LineBasicMaterial({color:'#e3a33a'});
+  turf.flatten(S.feat).features.forEach(f => {
+    const rg = f.geometry.coordinates[0], pp = [];
+    for (let i = 0; i < rg.length-1; i++) {
+      const a = toM(rg[i], o), b = toM(rg[i+1], o), n = Math.max(1, Math.ceil(Math.hypot(b[0]-a[0], b[1]-a[1])/2));
+      for (let k = 0; k < n; k++) { const x = a[0]+(b[0]-a[0])*k/n, z = -(a[1]+(b[1]-a[1])*k/n); pp.push(new THREE.Vector3(x, hAt(x,z)+0.3, z)); }
+    }
+    pp.push(pp[0].clone());
+    [0, 0.12, 0.24].forEach(dy => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pp.map(q => q.clone().setY(q.y+dy))), lm); sc.add(l); });
+  });
+
+  // Maison TAO (volume simplifié, en attendant les vrais modèles 3D)
+  const m = MODELS[S.model], Lh = m.l, W = m.w, HW = m.hw || 1.6, P = (m.pitch || 47)*Math.PI/180, HR = HW + (W/2)*Math.tan(P);
+  const th = S.rot*Math.PI/180, phi = -th, cs = Math.cos(phi), sn = Math.sin(phi);
+  const toW = (lx, lz) => [lx*cs + lz*sn, -lx*sn + lz*cs];
+  const zFront = -Lh/2 - (S.terr ? S.td : 0);
+  let gmax = -1e9;
+  [[-W/2,zFront],[W/2,zFront],[-W/2,Lh/2],[W/2,Lh/2],[0,0]].forEach(([a,b]) => { const [x,z] = toW(a,b); gmax = Math.max(gmax, hAt(x,z)); });
+  const baseY = gmax + 0.5;
+  const Mt = (c, x={}) => new THREE.MeshStandardMaterial(Object.assign({color:c, roughness:.8, metalness:.1, side:THREE.DoubleSide}, x));
+  const steel = Mt('#4b4d46', {roughness:.45, metalness:.45}), wood = Mt('#dcbf90'), frame = Mt('#33352f', {roughness:.4, metalness:.5});
+  const glass = Mt('#9fc0d3', {roughness:.05, metalness:.7, transparent:true, opacity:.55});
+  const hs = new THREE.Group();
+  const add = (geo, mat, x, y, z, rz=0, shadow=true) => { const me = new THREE.Mesh(geo, mat); me.position.set(x,y,z); me.rotation.z = rz; me.castShadow = shadow; me.receiveShadow = true; hs.add(me); return me; };
+  add(new THREE.BoxGeometry(W, 0.3, Lh), wood, 0, -0.15, 0);
+  add(new THREE.BoxGeometry(0.25, HW, Lh), steel, -W/2+0.125, HW/2, 0);
+  add(new THREE.BoxGeometry(0.25, HW, Lh), steel,  W/2-0.125, HW/2, 0);
+  const ov = 0.45, slen = (W/2)/Math.cos(P) + ov, rx = W/4 + (ov/2)*Math.cos(P) - (ov/2)*Math.cos(P)*2, ry = (HW+HR)/2 - (ov/2)*Math.sin(P) + 0.1;
+  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel, -W/4 - (ov/2)*Math.cos(P), ry,  P);
+  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel,  W/4 + (ov/2)*Math.cos(P), ry, -P);
+  const g5 = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-W/2,0), new THREE.Vector2(W/2,0), new THREE.Vector2(W/2,HW), new THREE.Vector2(0,HR), new THREE.Vector2(-W/2,HW)]));
+  add(g5, glass, 0, 0, -Lh/2+0.05, 0, false);
+  for (let i = 1; i < 7; i++) { const x = -W/2 + i*W/7, top = HW + (W/2-Math.abs(x))*Math.tan(P); add(new THREE.BoxGeometry(0.07, top, 0.1), frame, x, top/2, -Lh/2+0.05); }
+  [2.25, 4.5].forEach(yT => { const half = yT <= HW ? W/2 : W/2 - (yT-HW)/Math.tan(P); if (half > 0.2) add(new THREE.BoxGeometry(2*half, 0.07, 0.1), frame, 0, yT, -Lh/2+0.05); });
+  add(g5, steel, 0, 0, Lh/2-0.05);
+  add(new THREE.BoxGeometry(0.95, 2.2, 0.06), glass, 0, 1.1, Lh/2+0.01, 0, false);
+  add(new THREE.BoxGeometry(0.5, Math.max(0.6, HR-3.6), 0.06), glass, 0, 2.8 + Math.max(0.6, HR-3.6)/2, Lh/2+0.01, 0, false);
+  if (S.terr) add(new THREE.BoxGeometry(W, 0.12, S.td), wood, 0, -0.06, -Lh/2 - S.td/2);
+  hs.position.set(0, baseY, 0); hs.rotation.y = phi; sc.add(hs);
+  // Pieux sous la maison
+  const pm = Mt('#2c2d29');
+  for (let lz = zFront + 0.3; lz <= Lh/2 - 0.2; lz += 2.4) for (const lx of [-W/2+0.3, W/2-0.3]) {
+    const [x,z] = toW(lx, lz), gy = hAt(x,z) - 0.4, hgt = baseY - 0.3 - gy;
+    if (hgt > 0.05) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, hgt, 10), pm); c.position.set(x, gy + hgt/2, z); c.castShadow = true; sc.add(c); }
+  }
+  // Silhouette à l'échelle (1,75 m)
+  { const [x,z] = toW(W/2 + 1.5, -Lh/2 - (S.terr ? S.td : 0) - 1.5), gy = hAt(x,z);
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 1.25, 4, 10), Mt('#c4412e')); body.position.set(x, gy + 0.85, z); body.castShadow = true; sc.add(body); }
+
+  // Caméra et commandes
+  const ctl = new THREE.OrbitControls(cam, R.domElement);
+  ctl.enableDamping = true; ctl.maxPolarAngle = Math.PI/2 - 0.03; ctl.minDistance = 3; ctl.maxDistance = SZ*1.8;
+  const tgt = new THREE.Vector3(0, baseY + HR/2, 0); ctl.target.copy(tgt);
+  const fw = [Math.sin(th), -Math.cos(th)];
+  const view = k => {
+    const a = k === 'walk' ? 0.15 : 0.6, d = k === 'far' ? Math.max(60, ext*2.2) : k === 'walk' ? Lh/2 + 16 : 30;
+    const dx = fw[0]*Math.cos(a) - fw[1]*Math.sin(a), dz = fw[0]*Math.sin(a) + fw[1]*Math.cos(a);
+    const x = dx*d, z = dz*d, y = k === 'walk' ? hAt(x,z) + 1.7 : k === 'far' ? d*0.9 : 16 + baseY;
+    cam.position.set(x, y, z); ctl.target.set(0, k === 'walk' ? baseY + HR*0.45 : baseY + HR/2, 0); ctl.update();
+  };
+  $('vDrone').onclick = () => view('drone'); $('vWalk').onclick = () => view('walk'); $('vFar').onclick = () => view('far');
+  view('drone');
+
+  const setSun = h => {
+    const az = (180 + (h - 13.8)*15)*Math.PI/180, el = Math.max(3, 64*Math.sin(Math.PI*(h-6.3)/(21.6-6.3)))*Math.PI/180;
+    sun.position.set(Math.sin(az)*Math.cos(el)*120, baseY + Math.sin(el)*120, -Math.cos(az)*Math.cos(el)*120);
+    sun.target.position.set(0, baseY, 0); sun.intensity = el < 0.1 ? 0.5 : 1.15;
+    $('vSunL').textContent = `${Math.floor(h)} h ${String(Math.round((h%1)*60)).padStart(2,'0')}`;
+  };
+  $('vSun').oninput = e => setSun(+e.target.value); setSun(+$('vSun').value);
+
+  T.onRs = () => { R.setSize(v.clientWidth, v.clientHeight); cam.aspect = v.clientWidth/v.clientHeight; cam.updateProjectionMatrix(); };
+  addEventListener('resize', T.onRs);
+  const loop = () => { T.raf = requestAnimationFrame(loop); ctl.update(); R.render(sc, cam); };
+  loop();
+}
 
 renderModels(); syncDims();
 }
