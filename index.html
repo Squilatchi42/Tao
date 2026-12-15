@@ -497,13 +497,29 @@ async function build3D() {
   const pa = tg.attributes.position; for (let i = 0; i < pa.count; i++) pa.setY(i, H[i]); tg.computeVertexNormals();
   const tm = new THREE.MeshLambertMaterial({color:'#8fa36d'});
   const ter = new THREE.Mesh(tg, tm); ter.receiveShadow = true; sc.add(ter);
+  // Photo aérienne : assemblage des tuiles IGN (les mêmes que la carte)
   const sw = toLL([-SZ/2,-SZ/2], o), ne = toLL([SZ/2,SZ/2], o);
-  const wms = `https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&SRS=EPSG:4326&BBOX=${sw[0]},${sw[1]},${ne[0]},${ne[1]}&WIDTH=2048&HEIGHT=2048&FORMAT=image/jpeg`;
-  msg.textContent = 'Photo aérienne…';
-  new THREE.TextureLoader().setCrossOrigin('anonymous').load(wms, t => {
-    t.encoding = THREE.sRGBEncoding; t.anisotropy = R.capabilities.getMaxAnisotropy();
-    tm.map = t; tm.color.set('#ffffff'); tm.needsUpdate = true; msg.textContent = '';
-  }, undefined, () => { msg.textContent = ''; toast('Photo aérienne indisponible'); });
+  const zl = SZ > 300 ? 17 : 18, n2 = 2**zl;
+  const tx = lon => (lon+180)/360*n2, ty = lat => { const r = lat*Math.PI/180; return (1 - Math.log(Math.tan(r) + 1/Math.cos(r))/Math.PI)/2*n2; };
+  const x0 = tx(sw[0]), x1 = tx(ne[0]), y0 = ty(ne[1]), y1 = ty(sw[1]);
+  const cv = document.createElement('canvas'); cv.width = Math.round((x1-x0)*256); cv.height = Math.round((y1-y0)*256);
+  const cx = cv.getContext('2d'); cx.fillStyle = '#8fa36d'; cx.fillRect(0, 0, cv.width, cv.height);
+  const tiles = [];
+  for (let X = Math.floor(x0); X <= Math.floor(x1); X++) for (let Y = Math.floor(y0); Y <= Math.floor(y1); Y++) tiles.push([X,Y]);
+  let tDone = 0, tOk = 0; msg.textContent = 'Photo aérienne… 0 %';
+  await Promise.all(tiles.map(([X,Y]) => new Promise(res => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { cx.drawImage(im, Math.round((X-x0)*256), Math.round((Y-y0)*256), 256, 256); tOk++; fin(); };
+    im.onerror = fin;
+    function fin() { tDone++; msg.textContent = `Photo aérienne… ${Math.round(100*tDone/tiles.length)} %`; res(); }
+    im.src = `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX=${zl}&TILEROW=${Y}&TILECOL=${X}&FORMAT=image/jpeg`;
+  })));
+  try {
+    const t = new THREE.CanvasTexture(cv); t.encoding = THREE.sRGBEncoding; t.anisotropy = R.capabilities.getMaxAnisotropy();
+    tm.map = t; tm.color.set('#ffffff'); tm.needsUpdate = true;
+  } catch(e) {}
+  msg.textContent = '';
+  if (!tOk) toast('Photo aérienne indisponible : terrain affiché en vert');
 
   // Limites de la parcelle
   const lm = new THREE.LineBasicMaterial({color:'#e3a33a'});
@@ -534,8 +550,8 @@ async function build3D() {
   add(new THREE.BoxGeometry(0.25, HW, Lh), steel, -W/2+0.125, HW/2, 0);
   add(new THREE.BoxGeometry(0.25, HW, Lh), steel,  W/2-0.125, HW/2, 0);
   const ov = 0.45, slen = (W/2)/Math.cos(P) + ov, rx = W/4 + (ov/2)*Math.cos(P) - (ov/2)*Math.cos(P)*2, ry = (HW+HR)/2 - (ov/2)*Math.sin(P) + 0.1;
-  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel, -W/4 - (ov/2)*Math.cos(P), ry,  P);
-  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel,  W/4 + (ov/2)*Math.cos(P), ry, -P);
+  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel, -W/4 - (ov/2)*Math.cos(P), ry, 0,  P);
+  add(new THREE.BoxGeometry(slen, 0.18, Lh+0.9), steel,  W/4 + (ov/2)*Math.cos(P), ry, 0, -P);
   const g5 = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(-W/2,0), new THREE.Vector2(W/2,0), new THREE.Vector2(W/2,HW), new THREE.Vector2(0,HR), new THREE.Vector2(-W/2,HW)]));
   add(g5, glass, 0, 0, -Lh/2+0.05, 0, false);
   for (let i = 1; i < 7; i++) { const x = -W/2 + i*W/7, top = HW + (W/2-Math.abs(x))*Math.tan(P); add(new THREE.BoxGeometry(0.07, top, 0.1), frame, x, top/2, -Lh/2+0.05); }
